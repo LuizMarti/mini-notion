@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mini Notion — 1 arquivo</title>
+  <style>
+    :root { font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, "Helvetica Neue", Arial, "Noto Sans"; }
+    body { margin: 0; background: #f6f7f9; color: #111; }
+    header { display: flex; gap: 8px; padding: 12px; background: #fff; border-bottom: 1px solid #e5e7eb; position: sticky; top: 0; }
+    button, select, input { border: 1px solid #e5e7eb; background: #fff; padding: 6px 10px; border-radius: 6px; cursor: pointer; }
+    button:hover { background: #f0f0f0; }
+    #wrap { max-width: 860px; margin: 24px auto; padding: 0 16px 80px; }
+    .page-title { font-size: 28px; font-weight: 700; margin: 12px 0 6px; border: 0; width: 100%; background: transparent; outline: none; }
+    .block { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 14px; margin: 10px 0; }
+    .editor { min-height: 120px; outline: none; }
+    .toolbar { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+    .muted { color: #6b7280; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <button id="newPage">Nova página</button>
+    <select id="pagePicker"></select>
+    <button id="deletePage">Excluir página</button>
+    <span class="muted" id="status">Pronto</span>
+    <div style="margin-left:auto; display:flex; gap:8px">
+      <button id="exportBtn">Exportar JSON</button>
+      <input type="file" id="importFile" accept="application/json" />
+    </div>
+  </header>
+
+  <div id="wrap">
+    <input class="page-title" id="title" placeholder="Sem título" />
+    <div class="block">
+      <div class="toolbar">
+        <button data-cmd="bold"><b>N</b></button>
+        <button data-cmd="italic"><i>I</i></button>
+        <button data-cmd="underline"><u>S</u></button>
+        <button data-cmd="insertUnorderedList">Lista</button>
+        <button id="h1">H1</button>
+        <button id="h2">H2</button>
+        <button id="p">Parágrafo</button>
+      </div>
+      <div class="editor" id="editor" contenteditable="true" spellcheck="true"></div>
+      <div class="muted">Autosave a cada 800 ms (localStorage)</div>
+    </div>
+  </div>
+
+  <script>
+    const LS_KEY = "mini-notion-v1";
+    const statusEl = document.getElementById("status");
+    const editor = document.getElementById("editor");
+    const title = document.getElementById("title");
+    const pagePicker = document.getElementById("pagePicker");
+    const state = { pages: {}, currentId: null };
+
+    function loadState() {
+      try { const raw = localStorage.getItem(LS_KEY); if (raw) Object.assign(state, JSON.parse(raw)); } catch {}
+      if (!state.currentId) createPage("Minha página");
+      renderPicker(); openPage(state.currentId);
+    }
+    function saveState() { localStorage.setItem(LS_KEY, JSON.stringify(state)); }
+    function createId() { return "p_" + Math.random().toString(36).slice(2, 10); }
+    function createPage(name="Nova página") {
+      const id = createId(); state.pages[id] = { id, title: name, html: "" }; state.currentId = id;
+      saveState(); renderPicker(); return id;
+    }
+    function deleteCurrentPage() {
+      if (!state.currentId) return;
+      if (!confirm("Excluir esta página?")) return;
+      delete state.pages[state.currentId];
+      const first = Object.keys(state.pages)[0]; state.currentId = first || createPage("Minha página");
+      saveState(); renderPicker(); openPage(state.currentId);
+    }
+    function renderPicker() {
+      pagePicker.innerHTML = "";
+      Object.values(state.pages).forEach(p => {
+        const opt = document.createElement("option"); opt.value = p.id; opt.textContent = p.title || "Sem título";
+        if (p.id === state.currentId) opt.selected = true; pagePicker.appendChild(opt);
+      });
+    }
+    function openPage(id) {
+      const p = state.pages[id]; if (!p) return; state.currentId = id;
+      title.value = p.title || ""; editor.innerHTML = p.html || ""; renderPicker();
+    }
+    function debounced(fn, ms){ let t; return (...a)=>{ clearTimeout(t); t=setTimeout(()=>fn(...a), ms); }; }
+    const autosave = debounced(()=>{
+      const p = state.pages[state.currentId]; if (!p) return;
+      p.title = title.value.trim() || "Sem título"; p.html = editor.innerHTML;
+      saveState(); statusEl.textContent = "Salvo"; setTimeout(()=>statusEl.textContent="Pronto", 800); renderPicker();
+    }, 800);
+    title.addEventListener("input", autosave); editor.addEventListener("input", autosave);
+    document.getElementById("newPage").onclick = ()=>{ const id = createPage("Nova página"); openPage(id); };
+    document.getElementById("deletePage").onclick = deleteCurrentPage;
+    pagePicker.onchange = e => openPage(e.target.value);
+    document.querySelectorAll("[data-cmd]").forEach(btn => { btn.onclick = () => document.execCommand(btn.dataset.cmd, false, null); });
+    document.getElementById("h1").onclick = () => document.execCommand("formatBlock", false, "h1");
+    document.getElementById("h2").onclick = () => document.execCommand("formatBlock", false, "h2");
+    document.getElementById("p").onclick = () => document.execCommand("formatBlock", false, "p");
+    document.getElementById("exportBtn").onclick = () => {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "mini-notion.json"; a.click();
+    };
+    document.getElementById("importFile").onchange = async e => {
+      const file = e.target.files[0]; if (!file) return;
+      try { const text = await file.text(); const data = JSON.parse(text); if (!data.pages) throw new Error("Arquivo inválido");
+        Object.assign(state, data); saveState(); renderPicker(); openPage(state.currentId);
+      } catch (err) { alert("Falha ao importar: " + err.message); } finally { e.target.value = ""; }
+    };
+    const observer = new MutationObserver(() => { editor.dataset.empty = editor.textContent.trim() === ""; });
+    observer.observe(editor, { childList: true, subtree: true, characterData: true });
+    loadState();
+  </script>
+</body>
+</html>
